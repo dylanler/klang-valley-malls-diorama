@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/emblem.svg" type="image/svg+xml">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#070b12" />
+    <meta name="description" content="Orbit ten miniature night scenes in Kuala Lumpur and the Klang Valley, from the boulevards and skybridges to the cutaways below." />
+    <title>KLANG VALLEY AFTER DARK — TOP 10 MALLS</title>
+  </head>
+  <body>
+    <main>
+      <canvas id="world" aria-label="Interactive 3D cutaway" tabindex="0"></canvas>
+      <header>
+        <div id="location" aria-live="polite">
+          <div class="eyebrow"><img src="/emblem.svg" alt="">Klang Valley After Dark</div>
+          <h1>Pavilion KL</h1>
+          <div class="address"><span id="pin"></span><p>Bukit Bintang, Kuala Lumpur</p></div>
+          <section id="access" aria-label="Getting here" hidden>
+            <div id="route"></div>
+            <p id="description"></p>
+          </section>
+        </div>
+        <nav aria-label="Scene controls">
+          <button class="pill" id="tier-btn" aria-haspopup="dialog"><span id="trophy-icon"></span><span class="text">Tier List</span></button>
+          <button class="pill" id="scenes" aria-haspopup="dialog"><span id="grid-icon"></span><span class="text">Scenes</span><span id="count">01 / 10</span></button>
+          <button class="pill circle" id="pause"></button>
+          <button class="pill circle" id="sound" aria-keyshortcuts="M"></button>
+          <button class="pill circle" id="snapshot" aria-keyshortcuts="P"></button>
+          <button class="pill circle" id="hud" aria-keyshortcuts="H"></button>
+          <button class="pill circle" id="full"></button>
+        </nav>
+      </header>
+      <button class="pill circle step" id="back"></button>
+      <button class="pill circle step" id="forward"></button>
+      <footer>
+        <div id="hint"><span id="mouse"></span><span>Drag to orbit</span><i></i><span id="roller"></span><span id="scroll">Scroll to zoom</span></div>
+        <div id="views" class="pill" role="group" aria-label="Camera view">
+          <button data-view="0">Block</button>
+          <button data-view="1">Street</button>
+          <button data-view="2">Underground MRT</button>
+        </div>
+        <div class="pill" id="zoom" role="group" aria-label="Camera controls">
+          <button id="minus"></button>
+          <button id="plus"></button>
+          <div></div>
+          <button id="reset" aria-keyshortcuts="R"></button>
+        </div>
+      </footer>
+      <output id="notice" role="status"></output>
+    </main>
+    <dialog aria-labelledby="picker-title">
+      <div class="picker">
+        <div class="row">
+          <div><p>Klang Valley after dark</p><h2 id="picker-title">Top 10 malls</h2></div>
+          <div class="actions">
+            <button class="pill circle" id="prev"></button>
+            <button class="pill circle" id="next"></button>
+            <button class="pill circle" id="close"></button>
+          </div>
+        </div>
+        <div id="cards"></div>
+      </div>
+    </dialog>
+    <dialog id="tier-dialog" aria-labelledby="tier-title">
+      <div class="tier-modal">
+        <div class="row">
+          <div>
+            <p>Klang Valley After Dark · S to E</p>
+            <h2 id="tier-title">Rank Your Top 10 Malls</h2>
+          </div>
+          <div class="actions">
+            <span id="tier-ranked-count" class="tier-count">0 / 10 ranked</span>
+            <button class="pill tier-mini" id="tier-sample" type="button">Auto-fill</button>
+            <button class="pill tier-mini" id="tier-clear" type="button">Reset</button>
+            <button class="pill circle" id="tier-close" type="button" aria-label="Close tier list">×</button>
+          </div>
+        </div>
+        <div class="tier-workspace">
+          <div class="tier-editor">
+            <div class="tier-meta">
+              <label for="tier-handle">Your handle or title (shown on share card)</label>
+              <input id="tier-handle" type="text" maxlength="28" placeholder="@yourhandle or My 2026 KL Ranking" />
+            </div>
+            <div id="tier-rows" aria-label="Tier list rows"></div>
+            <div class="tier-bench-wrap">
+              <div class="tier-bench-head"><span>Unranked Malls</span><small>Drag or tap a mall, then tap S–E</small></div>
+              <div id="tier-bench" aria-label="Unranked malls"></div>
+            </div>
+          </div>
+          <aside class="tier-studio">
+            <div class="studio-head">
+              <span>Social Share Card</span>
+              <div class="fmt-group" role="group" aria-label="Card format">
+                <button type="button" data-fmt="story" aria-pressed="true">9:16 Reels / TikTok</button>
+                <button type="button" data-fmt="square" aria-pressed="false">1:1 Feed / X</button>
+              </div>
+            </div>
+            <div class="preview-frame">
+              <canvas id="tier-preview" width="360" height="640"></canvas>
+            </div>
+            <div class="studio-actions">
+              <button type="button" class="tier-cta primary" id="tier-share">Share to IG / TikTok / Socials</button>
+              <div class="studio-sub">
+                <button type="button" class="tier-cta" id="tier-download">Download PNG</button>
+                <button type="button" class="tier-cta" id="tier-copy">Copy Link & Caption</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
