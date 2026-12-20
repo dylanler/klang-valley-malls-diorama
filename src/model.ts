@@ -38,6 +38,8 @@ export type Shape = keyof typeof geometry
 const flat=new T.MeshBasicMaterial({color:new T.Color(1.85,1.85,1.85)})
 const metal=new Set(['#d3a16d','#684432','#9ba9b8','#916853','#86715c','#6b6767','#d1a57a','#b49068','#a2adb9','#a59a85','#383646','#91837c','#635456','#6e6260','#bdc1c5','#c4c8cf'])
 const matte=finish('stone')
+let maxAniso = 8
+export function setMaxAnisotropy(n: number) { maxAniso = Math.max(4, Math.min(16, n || 8)) }
 const batches = new Map<string,T.Material>()
 export function painting(key:string,w:number,h:number,draw:(c:CanvasRenderingContext2D,w:number,h:number)=>void, opacity=1, add=false){
   if(batches.has(key)) return batches.get(key)!
@@ -46,7 +48,7 @@ export function painting(key:string,w:number,h:number,draw:(c:CanvasRenderingCon
   draw(canvas.getContext('2d')!,w,h)
   const map=new T.CanvasTexture(canvas)
   map.colorSpace=T.SRGBColorSpace
-  map.anisotropy=4
+  map.anisotropy=maxAniso
   const mat=/^(glass|tower|store)\d+$/.test(key)
     ? new T.MeshStandardMaterial({map,emissiveMap:map,emissive:0xffffff,emissiveIntensity:.73,
       color:0x8895ac,roughness:.23,metalness:.16,side:T.DoubleSide})

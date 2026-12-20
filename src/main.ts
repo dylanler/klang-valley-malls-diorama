@@ -1,31 +1,47 @@
 import * as T from 'three'
-import {createElement,Mouse,Move3D,MapPin,Pause,Play,LayoutGrid,Trophy,VolumeX,Volume2,Maximize,Minimize,Box,Building2,TrainFront,BusFront,SquareParking,Camera,EyeOff,Minus,Plus,RotateCcw,X,ChevronLeft,ChevronRight, type IconNode} from 'lucide'
+import {createElement,Mouse,Move3D,MapPin,Pause,Play,LayoutGrid,Trophy,VolumeX,Volume2,Maximize,Minimize,Box,Building2,TrainFront,BusFront,SquareParking,Camera,EyeOff,Minus,Plus,RotateCcw,X,ChevronLeft,ChevronRight,SlidersHorizontal, type IconNode} from 'lucide'
 import { malls, type Mall } from './data'
 import { initTierList } from './tierlist'
-import {reseed,Model} from './model'
+import {reseed,Model,setMaxAnisotropy} from './model'
 import {loadAds} from './paint'
 import {street} from './street'
 import {architecture} from './architecture'
 import {cutaway} from './transit'
 import {surfaceAccess} from './surface'
-import {asphalt,mirror} from './wet'
+import {asphalt,mirror,setRoadWetness,setRoadRain,lastMirrorCalls,lastMirrorTriangles,disposeWet} from './wet'
 import {Ambience} from './audio'
 import './style.css'
-import {lightCity} from './finishes'
-import {expose} from './lens'
+import {lightCity,MOOD_NAMES} from './finishes'
+import {expose,setLensBloom,setLensBokeh,setLensMood,lastLensCalls,lastLensTriangles,disposeLens} from './lens'
+import {MallEasterShowcase, type MallEggId, type MallEggMeta} from './easter'
+import {MallStudioDirector, type MallPerfSnapshot} from './studio'
 
 const get=<E extends HTMLElement=HTMLElement>(s:string)=>document.querySelector<E>(s)!
 const canvas=get<HTMLCanvasElement>('#world')
 const renderer = new T.WebGLRenderer({canvas,antialias:false,alpha:false,powerPreference:'high-performance'})
+setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy())
 renderer.setClearColor(0,0)
 renderer.localClippingEnabled=true
 renderer.toneMapping=T.ACESFilmicToneMapping
 renderer.toneMappingExposure=1.06
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(24,1,.08,210)
-lightCity(renderer,scene)
+const lightsRig=lightCity(renderer,scene)
 camera.layers.enable(1)
 const ambience=new Ambience()
-let index=0,view=0,paused=false,t=0
+let index=0,view=0,paused=false,t=0,moodIndex=0,contextLost=false
+const visitedMalls=new Set<number>([0])
+let studio:MallStudioDirector|null=null
+const easter=new MallEasterShowcase(scene,(egg:MallEggMeta,newlyFound:boolean)=>{
+  if(newlyFound)ambience.playDiscovery()
+  if(egg.id==='myvi')ambience.playMyviHonk()
+  else if(egg.id==='oyen')ambience.playPurr()
+  else if(egg.id==='ramly')ambience.playSizzle()
+  else if(egg.id==='wau')ambience.playWau()
+  else if(egg.id==='transit')ambience.chime()
+  studio?.notifyDiscovery(egg,newlyFound)
+})
+let dprCap=Math.min(2,window.devicePixelRatio||1)
+const isSoftware=/swiftshader|llvmpipe|software/i.test(String(renderer.getContext().getParameter(renderer.getContext().RENDERER)||''))
 let town:Model,below:Model,ground:Model,hide:T.Group[]
 const state={yaw:.435,pitch:.372,distance:76,height:3,center:0,depth:0,fov:24,zoom:1,shiftX:0,shiftY:0}
 const goal={...state}
@@ -98,10 +114,10 @@ function preset(mode:number,immediate=false){
   }
 }
 function resize(){
-  const height=innerHeight
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
-  renderer.setSize(innerWidth,height,false)
-  camera.aspect=innerWidth/height
+  const w=Math.max(1,innerWidth),height=Math.max(1,innerHeight)
+  renderer.setPixelRatio(Math.min(dprCap,Math.max(0.85,window.devicePixelRatio||1)))
+  renderer.setSize(w,height,false)
+  camera.aspect=w/height
   preset(view,true)
 }
 function describe({access}:Mall){
@@ -134,6 +150,8 @@ function build(i:number){
     town.release();ground.release();below.release()
   }
   index=i
+  visitedMalls.add(i)
+  studio?.syncPassport()
   const mall=malls[index]
   get('h1').textContent=mall.name
   get('h1').classList.toggle('long',mall.name.length>13)
@@ -177,7 +195,9 @@ async function change(i:number){
   }
   fade.cancel()
 }
+const camRight=new T.Vector3()
 function render(){
+  if(contextLost)return
   const {distance,yaw,pitch,depth,height,center,fov,zoom}=state
   const d=distance*zoom
   camera.position.set(center+d*Math.sin(yaw)*Math.cos(pitch),height+d*Math.sin(pitch),depth+d*Math.cos(yaw)*Math.cos(pitch))
@@ -187,6 +207,8 @@ function render(){
   camera.projectionMatrix.elements[8]=state.shiftX
   camera.projectionMatrix.elements[9]=state.shiftY
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+  camRight.setFromMatrixColumn(camera.matrixWorld,0)
+  ambience.setCamera(camera.position.x,camera.position.y,camera.position.z,camRight.x,camRight.y,camRight.z)
   town.animate(t);below.animate(t)
   mirror(renderer,scene,camera,hide,t)
   expose(renderer,scene,camera,yaw,pitch)
@@ -218,16 +240,19 @@ function notify(message:string){
   noticeTimer=window.setTimeout(()=>notice.textContent='',2200)
 }
 const tierList=initTierList(notify)
-function toggleHUD(){
-  const hidden=get('main').classList.toggle('no-hud')
+function setHudHidden(hidden:boolean){
+  get('main').classList.toggle('no-hud',hidden)
   if(hidden)canvas.focus()
 }
+function toggleHUD(){
+  if(studio?.isPhotoMode()){studio.setPhotoMode(false);return}
+  setHudHidden(!get('main').classList.contains('no-hud'))
+}
+button('#studio-btn',SlidersHorizontal,'Studio Director & Optics (F2)',()=>{ambience.playTick();studio?.toggle()})
 button('#hud',EyeOff,'Hide controls (H) · Tap the scene to restore',toggleHUD)
 function snapshot(){
   if(!town)return
   const name=malls[index].id+'-'+['block','street','access'][view]+'.png'
-  // Read the composited WebGL frame before the browser discards the buffer.
-  // This also captures a paused scene without enabling preserveDrawingBuffer.
   render()
   canvas.toBlob(blob=>{
     if(!blob){notify('Snapshot unavailable');return}
@@ -239,9 +264,12 @@ function snapshot(){
     notify('PNG snapshot saved')
   },'image/png')
 }
-button('#snapshot',Camera,'Save PNG snapshot (P)',snapshot)
-canvas.onclick=()=>{
-  if(get('main').classList.contains('no-hud')&&!dragged)toggleHUD()
+button('#snapshot',Camera,'Photo Mode & Snapshot (P)',()=>studio?.setPhotoMode(!studio.isPhotoMode()))
+canvas.onclick=(e)=>{
+  if(dragged)return
+  if(studio?.isPhotoMode())return
+  if(get('main').classList.contains('no-hud')){setHudHidden(false);return}
+  easter.tryPick(e.clientX,e.clientY,camera,view)
 }
 button('#prev',ChevronLeft,'Previous scene',()=>change((requested+9)%10))
 button('#next',ChevronRight,'Next scene',()=>change((requested+1)%10))
@@ -257,6 +285,7 @@ function setAudio(){
   button('#sound',ambience.active?Volume2:VolumeX,ambience.active?'Mute sound (M)':'Enable sound (M)',()=>{
     ambience.toggle(hasRail())
     setAudio()
+    studio?.syncAudio(ambience.active)
   })
 }
 function setFull(){
@@ -291,8 +320,50 @@ views.forEach((b,i)=>{
   b.prepend(createElement([Box,Building2,TrainFront,BusFront,SquareParking,Camera,EyeOff][i]))
   b.onclick=()=>preset(i)
 })
+function applyMood(idx:number){
+  moodIndex=idx
+  lightsRig.setMood(idx)
+  setLensMood(idx)
+  ambience.setMood(idx)
+  const rainVal=idx===1?1.15:0.35
+  setRoadRain(rainVal)
+  easter.setRainIntensity(idx===1?1.15:0.0)
+  studio?.syncMood(idx)
+  if(town)render()
+}
+
+studio=new MallStudioDirector({
+  moods:MOOD_NAMES,
+  getMood:()=>moodIndex,
+  setMood:(m)=>{ambience.playTick();applyMood(m)},
+  setExposure:(v)=>{renderer.toneMappingExposure=v;if(town)render()},
+  setWetness:(v)=>{setRoadWetness(v);if(town)render()},
+  setRain:(v)=>{setRoadRain(v);easter.setRainIntensity(v);if(town)render()},
+  setBloom:(v)=>{setLensBloom(v);if(town)render()},
+  setBokeh:(v)=>{setLensBokeh(v);if(town)render()},
+  setVolume:(v)=>ambience.setVolume(v),
+  getVolume:()=>ambience.getVolume(),
+  isAudioEnabled:()=>ambience.active,
+  enableAudio:()=>{if(!ambience.active){ambience.toggle(hasRail());setAudio();studio?.syncAudio(true)}},
+  enterPhotoMode:()=>setHudHidden(true),
+  exitPhotoMode:()=>setHudHidden(false),
+  capturePhoto:snapshot,
+  triggerEgg:(id:MallEggId)=>easter.trigger(id),
+  getFoundEggs:()=>easter.getFound(),
+  getVisitedCount:()=>visitedMalls.size,
+})
+
 window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return
+  if(e.key==='F2'||e.key==='\\'){e.preventDefault();ambience.playTick();studio?.toggle();return}
+  if(e.key==='Escape'){
+    if(studio?.isPhotoMode()){studio.setPhotoMode(false);return}
+    if(studio?.isOpen()){studio.toggle(false);return}
+    setHudHidden(false)
+    return
+  }
+  // Never hijack keyboard controls when adjusting Studio sliders or tier-list inputs
+  if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement)return
   if(e.code==='ArrowLeft'||e.code==='ArrowRight'){
     change((requested+(e.code==='ArrowLeft'?9:1))%10)
     return
@@ -301,10 +372,18 @@ window.addEventListener('keydown',e=>{
   if(!e.repeat){
     switch(e.key.toLowerCase()){
       case 'h':toggleHUD();return
-      case 'escape':get('main').classList.remove('no-hud');return
-      case 'p':snapshot();return
+      case 'p':studio?.setPhotoMode(!studio.isPhotoMode());return
       case 'm':get('#sound').click();return
       case 'r':preset(view);return
+      case '1':preset(0);return
+      case '2':preset(1);return
+      case '3':preset(2);return
+      case 'l':ambience.playTick();applyMood((moodIndex+1)%MOOD_NAMES.length);return
+      case 'k':easter.trigger('oyen');return
+      case 'v':easter.trigger('myvi');return
+      case 'b':easter.trigger('ramly');return
+      case 'w':easter.trigger('wau');return
+      case 't':easter.trigger('transit');return
     }
   }
   if(e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){e.preventDefault();get('#pause').click()}
@@ -312,7 +391,7 @@ window.addEventListener('keydown',e=>{
   if(e.key==='-')zoom(1.14)
   if(e.key==='0')preset(view)
 })
-let dragged=false
+let dragged=false,lastHover=0
 const pointers=new Map<number,T.Vector2>()
 function dist(){const [p1,p2]=Array.from(pointers.values());return p1.distanceTo(p2)}
 canvas.onpointerdown=e=>{
@@ -322,7 +401,16 @@ canvas.onpointerdown=e=>{
 }
 canvas.onpointermove=e=>{
   const p=pointers.get(e.pointerId)
-  if(!p)return
+  if(!p){
+    const now=performance.now()
+    if(now-lastHover>80&&!studio?.isPhotoMode()&&!get('main').classList.contains('no-hud')){
+      lastHover=now
+      const hit=easter.hoverPick(e.clientX,e.clientY,camera,view)
+      canvas.style.cursor=hit?'pointer':''
+      studio?.setHoverLabel(hit?hit.label:null,e.clientX,e.clientY)
+    }
+    return
+  }
   dragged=true
   stiffness=26
   if(pointers.size===2){
@@ -335,11 +423,35 @@ canvas.onpointermove=e=>{
     p.set(e.clientX,e.clientY)
   }
 }
+canvas.onpointerleave=()=>{canvas.style.cursor='';studio?.setHoverLabel(null)}
 canvas.onlostpointercapture=canvas.onpointercancel=e=>pointers.delete(e.pointerId)
 canvas.onwheel=e=>{e.preventDefault();zoom(Math.exp(T.MathUtils.clamp(e.deltaY,-140,140)*.00148))}
-let last=performance.now()
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();contextLost=true})
+canvas.addEventListener('webglcontextrestored',()=>{contextLost=false;resize();if(town)render()})
+
+let last=performance.now(),lastRenderedAt=last,rollingMs=16.6,budgetCount=0,lastPerfEmit=0,rafId=0
+function emitPerf(now:number,force=false){
+  if(!force&&now-lastPerfEmit<240)return
+  lastPerfEmit=now
+  const dpr=renderer.getPixelRatio()
+  const qualityTier:MallPerfSnapshot['qualityTier']=dpr>=1.6?'ULTRA':dpr>=1.15?'HIGH':'BALANCED'
+  const snap:MallPerfSnapshot={
+    fps:Math.min(120,Math.max(1,Math.round(1000/Math.max(1,rollingMs)))),
+    frameMs:Number(rollingMs.toFixed(1)),
+    drawCalls:lastMirrorCalls+lastLensCalls,
+    triangles:lastMirrorTriangles+lastLensTriangles,
+    geometries:renderer.info.memory.geometries,
+    textures:renderer.info.memory.textures,
+    dpr:Number(dpr.toFixed(2)),
+    qualityTier,
+    easterEggsFound:easter.getCount(),
+    mood:MOOD_NAMES[moodIndex]??MOOD_NAMES[0],
+  }
+  ;(window as unknown as {__STUDIO_PERF__:MallPerfSnapshot}).__STUDIO_PERF__=snap
+  studio?.updatePerf(snap)
+}
 function frame(now:number){
-  const dt=T.MathUtils.clamp((now-last)*.001,0,.25)
+  const dt=T.MathUtils.clamp((now-last)*.001,0,.05)
   last=now
   let dirty=false
   // Exact critically damped spring solution remains stable across long frames.
@@ -361,15 +473,47 @@ function frame(now:number){
     if(train&&(t+dt)%23<t%23)ambience.chime()
     t+=dt
     ambience.motion(t,train)
+    if(easter.update(dt,t))dirty=true
     dirty=true
   }
-  if(dirty)render()
-  requestAnimationFrame(frame)
+  if(dirty&&town){
+    render()
+    const realMs=Math.min(250,Math.max(4,now-lastRenderedAt))
+    lastRenderedAt=now
+    rollingMs=rollingMs*.9+realMs*.1
+    if(!isSoftware){
+      budgetCount++
+      if(budgetCount>=45){
+        budgetCount=0
+        const maxDpr=Math.min(2,window.devicePixelRatio||1)
+        if(rollingMs>20.5&&dprCap>0.85){
+          dprCap=dprCap>1.5?1.5:dprCap>1.25?1.25:dprCap>1?1:0.85
+          resize()
+        }else if(rollingMs<13&&dprCap<maxDpr){
+          dprCap=Math.min(maxDpr,dprCap<1?1:dprCap<1.25?1.25:dprCap<1.5?1.5:maxDpr)
+          resize()
+        }
+      }
+    }
+    emitPerf(now,lastPerfEmit===0)
+  }
+  rafId=requestAnimationFrame(frame)
 }
 window.addEventListener('resize',()=>{resize();if(town)render()})
+window.addEventListener('beforeunload',()=>{
+  cancelAnimationFrame(rafId)
+  studio?.dispose()
+  easter.dispose()
+  ambience.dispose()
+  lightsRig.dispose()
+  disposeWet()
+  disposeLens()
+  renderer.dispose()
+})
 resize()
 Promise.all([loadAds(),document.fonts.ready]).then(()=>{
   build(0)
   render()
-  requestAnimationFrame(frame)
+  emitPerf(performance.now(),true)
+  rafId=requestAnimationFrame(frame)
 })

@@ -17,38 +17,68 @@ const noise=new T.CanvasTexture(grit)
 noise.wrapS=noise.wrapT=T.RepeatWrapping
 
 const road = new T.ShaderMaterial({
-  uniforms:{reflection:{value:target.texture},projection:{value:project},grit:{value:noise}},
+  uniforms:{
+    reflection:{value:target.texture},
+    projection:{value:project},
+    grit:{value:noise},
+    time:{value:0},
+    wetness:{value:1.0},
+    rain:{value:0.35},
+  },
   vertexShader:`
   varying vec4 clip;
+  varying vec3 worldPos;
   varying vec2 surface;
   uniform mat4 projection;
   void main(){
     vec4 point=modelMatrix*vec4(position,1.);
+    worldPos=point.xyz;
     clip=projection*point;
     surface=point.xz;
     gl_Position=projectionMatrix*viewMatrix*point;
   }`,
   fragmentShader:`
   varying vec4 clip;
+  varying vec3 worldPos;
   varying vec2 surface;
   uniform sampler2D reflection;
   uniform sampler2D grit;
+  uniform float time, wetness, rain;
+  // Procedural monsoon puddle ripple rings in linear HDR space (no double-gamma)
+  vec2 rainRipples(vec2 p, float t){
+    vec2 cell = floor(p * 1.45);
+    vec2 local = fract(p * 1.45) - 0.5;
+    float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    float age = fract(t * 0.72 + h);
+    float r = length(local);
+    float ring = sin((r - age * 0.45) * 44.0) * exp(-abs(r - age * 0.45) * 18.0) * (1.0 - age);
+    return (r > 0.001 ? local / r : vec2(0.0)) * ring;
+  }
   void main(){
-    vec2 uv = clip.xy/clip.w*.5+.5;
+    vec2 uv = clip.xy/max(0.001,clip.w)*.5+.5;
     vec3 grain=texture2D(grit,surface*vec2(.032,.082)).rgb-.5;
     vec3 puddle=texture2D(grit,surface*vec2(.007,.018)).rgb-.5;
-    float gloss=clamp(.43+puddle.g*.58+grain.r*.42,.06,.8);
-    uv+=grain.xy*vec2(.012,.065)+puddle.xy*vec2(.007,.027);
-    vec3 wet=texture2D(reflection,uv).rgb*.44;
+    float puddleMask = smoothstep(-0.22, 0.34, puddle.g);
+    vec3 v = normalize(cameraPosition - worldPos);
+    // Physical Schlick Fresnel: deeper obsidian tarmac from above, mirror-bright neon streaks at street angle
+    float fresnel = 0.24 + 0.76 * pow(1.0 - clamp(v.y, 0.0, 1.0), 3.2);
+    float gloss=clamp((.34+puddle.g*.54+grain.r*.36)*wetness,.08,.96)*fresnel;
+    vec2 rip = (rainRipples(surface, time) + rainRipples(surface * 1.7 + 4.3, time * 1.25)) * 0.011 * rain * puddleMask;
+    uv+=grain.xy*vec2(.010,.052)+puddle.xy*vec2(.006,.022)+rip;
+    vec3 wet=texture2D(reflection,uv).rgb*.48;
     for(int i=1;i<=4;i++){
-      vec2 dir=vec2(.0007,.005)*float(i);
-      wet+=(texture2D(reflection,uv+dir).rgb+texture2D(reflection,uv-dir).rgb)*.07;
+      vec2 dir=vec2(.0006,.0042)*float(i);
+      wet+=(texture2D(reflection,uv+dir).rgb+texture2D(reflection,uv-dir).rgb)*.075;
     }
-    vec3 base=vec3(.017,.021,.034)*(.84+grain.b*.9+puddle.b*.4);
-    gl_FragColor=vec4(base+wet*gloss,1.);
-    #include <colorspace_fragment>
+    // True linear-space obsidian tarmac (prevents double-gamma milky wash in lens.ts)
+    vec3 base=vec3(.0065,.0085,.016)*(.78+grain.b*.8+puddle.b*.35)*(1.0 - 0.32 * puddleMask * wetness);
+    gl_FragColor=vec4(base+wet*gloss*1.12,1.);
   }`
 })
+export function setRoadWetness(v:number){road.uniforms.wetness.value=v}
+export function setRoadRain(v:number){road.uniforms.rain.value=v}
+export let lastMirrorCalls = 0
+export let lastMirrorTriangles = 0
 export function asphalt(parent:T.Group){
   const g=new T.Group()
   for(const [x,z,w,d] of [[0,9.1,34,4.8],[14.7,-2.4,4.6,18.2]]){
@@ -83,9 +113,11 @@ function reflectionBounds(){
 }
 export function mirror(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.PerspectiveCamera,hide:T.Group[],t:number){
   water.uniforms.time.value=t
-  if(camera.position.y<=0)return
+  road.uniforms.time.value=t
+  if(camera.position.y<=0){lastMirrorCalls=0;lastMirrorTriangles=0;return}
   // Match the viewport aspect so road reflections also resolve on tall displays.
   renderer.getDrawingBufferSize(bufferSize)
+  if(bufferSize.x<1||bufferSize.y<1)return
   const ratio=Math.min(1,1280/bufferSize.x,848/bufferSize.y)
   if(target.width===1&&renderer.extensions.has('EXT_color_buffer_float'))target.texture.type=T.HalfFloatType
   target.setSize(Math.max(1,Math.round(bufferSize.x*ratio)),Math.max(1,Math.round(bufferSize.y*ratio)))
@@ -102,9 +134,12 @@ export function mirror(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Perspecti
   hide.forEach(i=>i.visible=false)
   renderer.setRenderTarget(target)
   renderer.render(scene,reflected)
+  lastMirrorCalls=renderer.info.render.calls
+  lastMirrorTriangles=renderer.info.render.triangles
   renderer.setRenderTarget(null)
   hide.forEach(i=>i.visible=true)
 }
+export function disposeWet(){target.dispose();noise.dispose();road.dispose();water.dispose()}
 
 // The shallow basins share the street's planar capture. Layer 1 excludes
 // this sampling pass from its own reflection texture.
